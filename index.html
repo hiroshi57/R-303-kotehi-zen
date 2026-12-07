@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>固定費 見直し診断 — 年間のムダを見える化</title>
+<style>
+  :root{--bg:#0f1117;--card:#1a1d27;--card2:#232734;--ink:#e8eaf0;--sub:#9aa3b8;--accent:#3ad29f;--accent2:#5b8cff;--line:#2c3142;--warn:#ffb454}
+  @media (prefers-color-scheme:light){:root{--bg:#f5f6fa;--card:#fff;--card2:#eef1f7;--ink:#1a1d27;--sub:#5a6378;--line:#e2e6ef}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.6}
+  header{max-width:800px;margin:0 auto;padding:28px 20px 6px}
+  h1{font-size:1.5rem;margin:0 0 4px}.lead{color:var(--sub);font-size:.92rem;margin:0}
+  main{max-width:800px;margin:0 auto;padding:12px 20px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:16px 0}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);font-size:.92rem;text-align:left}
+  th{color:var(--sub);font-weight:600}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  input{width:120px;padding:8px 10px;background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--ink);text-align:right;font-size:1rem;font-variant-numeric:tabular-nums}
+  .hint{color:var(--sub);font-size:.78rem}
+  .big{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+  .kpi{flex:1;min-width:160px;background:var(--card2);border-radius:12px;padding:16px;text-align:center}
+  .kpi .v{font-size:1.7rem;font-weight:800}.kpi .l{color:var(--sub);font-size:.82rem}
+  .kpi.save .v{color:var(--accent)}
+  .adv{margin-top:14px}.adv li{margin:8px 0}
+  .tag{display:inline-block;font-size:.72rem;border-radius:999px;padding:1px 8px;margin-right:6px}
+  .tag.hi{background:rgba(255,107,107,.18);color:#ff9b9b}.tag.mid{background:rgba(255,180,84,.18);color:var(--warn)}
+  .foot{color:var(--sub);font-size:.8rem;text-align:center;margin-top:24px}
+  .disc{color:var(--sub);font-size:.8rem;margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>📉 固定費 見直し診断</h1>
+  <p class="lead">毎月の固定費を入れると、年間額と「見直し余地のある項目」を自動で可視化します。入力はこの端末内のみで処理されます。</p>
+</header>
+<main>
+  <div class="card">
+    <table id="tbl">
+      <thead><tr><th>項目</th><th class="num">月額（円）</th><th>一般に言われる見直し余地</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="big">
+      <div class="kpi"><div class="v" id="mTotal">¥0</div><div class="l">月の固定費合計</div></div>
+      <div class="kpi"><div class="v" id="yTotal">¥0</div><div class="l">年間の固定費合計</div></div>
+      <div class="kpi save"><div class="v" id="ySave">¥0</div><div class="l">見直しで減らせる可能性（年間・上限目安）</div></div>
+    </div>
+    <ul class="adv" id="advice"></ul>
+    <div class="disc">※「見直し余地」は各費目で一般的に紹介される削減の上限目安を機械的に当てた参考値です。
+      実際の削減額は契約内容・利用状況で変わります。特定のサービスへの乗り換えを推奨するものではありません。</div>
+  </div>
+  <p class="foot">計算はすべてこの端末内で実行されます。金額は外部に送信されません。</p>
+</main>
+<script>
+(function(){
+  "use strict";
+  var $=function(id){return document.getElementById(id);};
+  var yen=function(n){return "¥"+Math.round(n).toLocaleString("ja-JP");};
+  // 各費目: 削減余地率(一般的に紹介される上限目安)と助言
+  var ITEMS=[
+    {k:"rent",   name:"家賃・住宅ローン", cut:0.10, advice:"更新時の交渉・住み替え・ローン借換で下がる場合があります（効果は大きいが手間も大）。"},
+    {k:"mobile", name:"スマホ通信費",     cut:0.60, advice:"大手キャリアから格安SIM/オンライン専用プランへの変更で大きく下がりやすい費目です。"},
+    {k:"net",    name:"自宅ネット回線",   cut:0.25, advice:"乗り換えキャンペーン・不要なオプション解約で下がることがあります。"},
+    {k:"power",  name:"電気・ガス",       cut:0.15, advice:"電力/ガス会社の切替・セット割で下がる場合があります。"},
+    {k:"insure", name:"保険料",           cut:0.30, advice:"重複保障の整理・掛け捨て見直しで下がることがあります。保障内容は要確認。"},
+    {k:"subsc",  name:"サブスク合計",     cut:0.50, advice:"使っていないサブスクの解約が即効性あり。一覧化して棚卸しを。"},
+    {k:"car",    name:"車の維持費",       cut:0.15, advice:"保険の等級/走行距離プラン・利用頻度次第でカーシェア等の選択肢も。"},
+    {k:"other",  name:"その他固定費",     cut:0.10, advice:"ジム・定期購入など、利用実態と合っているか確認を。"}
+  ];
+  var vals={}; ITEMS.forEach(function(i){vals[i.k]=0;});
+
+  function render(){
+    $("rows").innerHTML = ITEMS.map(function(i){
+      var cutPct = Math.round(i.cut*100);
+      return '<tr><td>'+i.name+'</td>'+
+        '<td class="num"><input type="number" inputmode="numeric" min="0" data-k="'+i.k+'" value="'+(vals[i.k]||"")+'" placeholder="0"></td>'+
+        '<td class="hint">最大 約'+cutPct+'%</td></tr>';
+    }).join("");
+  }
+  function recalc(){
+    var m=0, save=0;
+    ITEMS.forEach(function(i){ var v=vals[i.k]||0; m+=v; save += v*i.cut; });
+    $("mTotal").textContent=yen(m);
+    $("yTotal").textContent=yen(m*12);
+    $("ySave").textContent=yen(save*12);
+    // 助言: 金額が入っていて削減余地率が高い順に上位3件
+    var cand=ITEMS.filter(function(i){return (vals[i.k]||0)>0;})
+      .map(function(i){return {i:i, potential:(vals[i.k]*i.cut*12)};})
+      .sort(function(a,b){return b.potential-a.potential;}).slice(0,3);
+    $("advice").innerHTML = cand.length? cand.map(function(c){
+      var tag = c.potential>=30000?'<span class="tag hi">効果大</span>':(c.potential>=10000?'<span class="tag mid">効果中</span>':"");
+      return '<li>'+tag+'<b>'+c.i.name+'</b>: 年間 最大 '+yen(c.potential)+' 程度の見直し余地。'+c.i.advice+'</li>';
+    }).join("") : '<li class="hint">金額を入力すると、効果の大きい見直し候補を表示します。</li>';
+  }
+  $("rows").addEventListener("input",function(e){
+    var k=e.target.getAttribute("data-k"); if(!k)return;
+    var v=parseFloat(e.target.value); vals[k]=isNaN(v)||v<0?0:v; recalc();
+  });
+  render(); recalc();
+})();
+</script>
+</body>
+</html>
